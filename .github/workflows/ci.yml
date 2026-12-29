@@ -19,8 +19,9 @@ jobs:
           flutter-version: '3.44.9'
       - name: Generate Android scaffold
         run: |
-          flutter create --project-name diary --org com.example --platforms=android "$RUNNER_TEMP/diary_scaffold"
+          flutter create --project-name rifuki --org com.diary.kiki --platforms=android "$RUNNER_TEMP/diary_scaffold"
           cp -r "$RUNNER_TEMP/diary_scaffold/android" .
+          sed -i 's/android:label="rifuki"/android:label="Diary"/' android/app/src/main/AndroidManifest.xml
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test

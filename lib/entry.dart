@@ -16,11 +16,12 @@ class Entry {
   });
 
   factory Entry.fromJson(Map<String, dynamic> json) {
+    final mood = json['mood'] as String? ?? '';
     return Entry(
       date: json['date'] as String? ?? '',
       text: json['text'] as String? ?? '',
-      mood: json['mood'] as String? ?? '',
-      moodManual: json['moodManual'] as bool? ?? false,
+      mood: mood,
+      moodManual: mood.isEmpty ? false : json['moodManual'] as bool? ?? false,
       photo: json['photo'] as String?,
       favorite: json['favorite'] as bool? ?? false,
     );

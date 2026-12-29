@@ -6,11 +6,19 @@ import 'package:share_plus/share_plus.dart';
 
 import 'entry.dart';
 import 'entry_store.dart';
+import 'mood.dart';
 
 const Color _paper = Color(0xFFF7F2E7);
 const Color _ink = Color(0xFF2A2520);
 const Color _accent = Color(0xFFA85237);
 const Color _hint = Color(0xFF6E6559);
+const Color _moodNeutral = Color(0xFFEFE7D8);
+const Map<String, Color> _moodColors = {
+  'seneng': Color(0xFFFFE8A3),
+  'santai': Color(0xFFCDE8D2),
+  'capek': Color(0xFFD5E0F2),
+  'sedih': Color(0xFFE6D6EE),
+};
 const List<String> _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
   'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
@@ -20,6 +28,11 @@ String _formatDate(String date) {
   final parts = date.split('-');
   return '${int.parse(parts[2])} ${_months[int.parse(parts[1]) - 1]} ${parts[0]}';
 }
+
+String _moodLabel(String mood) =>
+    mood.isEmpty ? '' : '${mood[0].toUpperCase()}${mood.substring(1)}';
+
+Color _moodColor(String mood) => _moodColors[mood] ?? _moodNeutral;
 
 void main() => runApp(const DiaryApp());
 
@@ -270,37 +283,85 @@ class _EntryListScreenState extends State<EntryListScreen> {
       );
     }
     return SafeArea(
-      child: ListView.separated(
+      child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
         itemCount: _entries.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
         itemBuilder: (context, index) {
           final entry = _entries[index];
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(vertical: 12),
-            title: Text(
-              _formatDate(entry.date),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: _accent,
+          final moodLabel = _moodLabel(entry.mood);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Card(
+              color: _moodColor(entry.mood),
+              elevation: 0,
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: InkWell(
+                onTap: () => _openEntry(entry),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _formatDate(entry.date),
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: _accent,
+                                    ),
+                                  ),
+                                ),
+                                if (moodLabel.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: Text(
+                                      moodLabel,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: _hint,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              entry.text.trim().isEmpty
+                                  ? '(kosong)'
+                                  : entry.text,
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                height: 1.4,
+                                color: _ink,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Hapus catatan ${_formatDate(entry.date)}',
+                        onPressed: () => _confirmDelete(entry),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                entry.text.trim().isEmpty ? '(kosong)' : entry.text,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 18, color: _ink),
-              ),
-            ),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Hapus catatan ${_formatDate(entry.date)}',
-              onPressed: () => _confirmDelete(entry),
-            ),
-            onTap: () => _openEntry(entry),
           );
         },
       ),
@@ -326,6 +387,10 @@ class EntryEditorScreen extends StatefulWidget {
 
 class _EntryEditorScreenState extends State<EntryEditorScreen> {
   late final TextEditingController _controller;
+  late String _mood;
+  late bool _moodManual;
+  late final String? _photo;
+  late final bool _favorite;
   Timer? _timer;
   bool _dirty = false;
   bool _canPop = true;
@@ -334,6 +399,10 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initial?.text ?? '');
+    _mood = widget.initial?.mood ?? '';
+    _moodManual = widget.initial?.moodManual == true && _mood.isNotEmpty;
+    _photo = widget.initial?.photo;
+    _favorite = widget.initial?.favorite ?? false;
   }
 
   @override
@@ -345,6 +414,18 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
 
   void _onChanged(String text) {
     setState(() {
+      _dirty = true;
+      _canPop = false;
+      _mood = moodFor(text: text, mood: _mood, moodManual: _moodManual);
+    });
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 500), _flush);
+  }
+
+  void _selectMood(String mood) {
+    setState(() {
+      _mood = mood;
+      _moodManual = true;
       _dirty = true;
       _canPop = false;
     });
@@ -365,16 +446,15 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
       }
       return;
     }
-    final existing = widget.initial;
     try {
       await widget.store.save(
         Entry(
           date: widget.date,
           text: text,
-          mood: existing?.mood ?? '',
-          moodManual: existing?.moodManual ?? false,
-          photo: existing?.photo,
-          favorite: existing?.favorite ?? false,
+          mood: _mood,
+          moodManual: _moodManual && _mood.isNotEmpty,
+          photo: _photo,
+          favorite: _favorite,
         ),
       );
       if (mounted && _controller.text == text) {
@@ -409,21 +489,49 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
       child: Scaffold(
         appBar: AppBar(title: Text(_formatDate(widget.date))),
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: TextField(
-              controller: _controller,
-              onChanged: _onChanged,
-              maxLines: null,
-              expands: true,
-              textAlignVertical: TextAlignVertical.top,
-              style: const TextStyle(fontSize: 20, height: 1.6, color: _ink),
-              decoration: const InputDecoration(
-                hintText: 'Tulis hari ini...',
-                border: InputBorder.none,
-                hintStyle: TextStyle(color: _hint),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final mood in moodValues)
+                        ChoiceChip(
+                          label: Text(_moodLabel(mood)),
+                          selected: _mood == mood,
+                          onSelected: (_) => _selectMood(mood),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: TextField(
+                    controller: _controller,
+                    onChanged: _onChanged,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      height: 1.6,
+                      color: _ink,
+                    ),
+                    decoration: const InputDecoration(
+                      hintText: 'Tulis hari ini...',
+                      border: InputBorder.none,
+                      hintStyle: TextStyle(color: _hint),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
