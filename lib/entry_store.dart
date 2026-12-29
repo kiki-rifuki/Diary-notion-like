@@ -25,6 +25,13 @@ class EntryStore {
     return EntryStore(dir);
   }
 
+  static String today() {
+    final now = DateTime.now();
+    return '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+  }
+
   static bool _isValidDate(String value) {
     if (!_datePattern.hasMatch(value)) return false;
     final parsed = DateTime.tryParse(value);
@@ -43,6 +50,26 @@ class EntryStore {
     final temp = File('${directory.path}/${entry.date}.json.tmp');
     await temp.writeAsString(jsonEncode(entry.toJson()));
     await temp.rename(target.path);
+  }
+
+  Future<void> delete(String date) async {
+    if (!_isValidDate(date)) throw ArgumentError('Invalid date: $date');
+    final file = File('${directory.path}/$date.json');
+    if (await file.exists()) {
+      await file.delete();
+    }
+  }
+
+  Future<File> export(Directory destination) async {
+    final result = await readAll();
+    final name = 'diary-export-${today()}.json';
+    final target = File('${destination.path}/$name');
+    final temp = File('${destination.path}/$name.tmp');
+    await temp.writeAsString(
+      jsonEncode(result.entries.map((entry) => entry.toJson()).toList()),
+    );
+    await temp.rename(target.path);
+    return target;
   }
 
   Future<Entry?> read(String date) async {

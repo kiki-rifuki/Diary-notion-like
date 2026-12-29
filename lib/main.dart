@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'entry.dart';
 import 'entry_store.dart';
@@ -17,13 +19,6 @@ const List<String> _months = [
 String _formatDate(String date) {
   final parts = date.split('-');
   return '${int.parse(parts[2])} ${_months[int.parse(parts[1]) - 1]} ${parts[0]}';
-}
-
-String _today() {
-  final now = DateTime.now();
-  return '${now.year.toString().padLeft(4, '0')}-'
-      '${now.month.toString().padLeft(2, '0')}-'
-      '${now.day.toString().padLeft(2, '0')}';
 }
 
 void main() => runApp(const DiaryApp());
@@ -110,7 +105,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
   Future<void> _openToday() async {
     final store = _store;
     if (store == null) return;
-    final date = _today();
+    final date = EntryStore.today();
     final name = '$date.json';
     if (_corrupted.contains(name)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -146,10 +141,75 @@ class _EntryListScreenState extends State<EntryListScreen> {
     if (mounted) _load();
   }
 
+  Future<void> _export() async {
+    final store = _store;
+    if (store == null || _entries.isEmpty) return;
+    try {
+      final temp = await getTemporaryDirectory();
+      final file = await store.export(temp);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/json')],
+          subject: 'Diary export ${EntryStore.today()}',
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengekspor: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDelete(Entry entry) async {
+    final store = _store;
+    if (store == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Hapus catatan?'),
+        content: Text(
+          'Catatan ${_formatDate(entry.date)} akan dihapus permanen.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await store.delete(entry.date);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menghapus: $e')),
+        );
+      }
+    }
+    if (mounted) _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Diary')),
+      appBar: AppBar(
+        title: const Text('Diary'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.share_outlined),
+            tooltip: 'Bagikan export',
+            onPressed: _entries.isEmpty ? null : _export,
+          ),
+        ],
+      ),
       body: _buildBody(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _store == null ? null : _openToday,
@@ -234,6 +294,11 @@ class _EntryListScreenState extends State<EntryListScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 18, color: _ink),
               ),
+            ),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Hapus catatan ${_formatDate(entry.date)}',
+              onPressed: () => _confirmDelete(entry),
             ),
             onTap: () => _openEntry(entry),
           );
