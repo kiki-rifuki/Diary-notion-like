@@ -5,6 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 Entry _manual(String text, String mood) =>
     Entry(date: '2026-01-01', text: text, mood: mood, moodManual: true);
 
+NaiveBayesMood _readyModel() => NaiveBayesMood.train([
+      for (var i = 0; i < 5; i++) _manual('hujan', 'sedih'),
+      for (var i = 0; i < 5; i++) _manual('jalan', 'santai'),
+      for (var i = 0; i < 5; i++) _manual('kantuk', 'capek'),
+      for (var i = 0; i < 5; i++) _manual('tertawa', 'seneng'),
+    ]);
+
 void main() {
   test('guesses each mood from keywords', () {
     expect(guessMood('Hari ini senang banget'), 'seneng');
@@ -55,10 +62,12 @@ void main() {
     expect(guessMood('sedih banget hari ini seneng'), 'sedih');
   });
 
-  test('uses keywords until enough manual entries exist', () {
+  test('uses keywords below 20 valid manual entries', () {
     final entries = [
-      for (var i = 0; i < 9; i++) _manual('hujan', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('senang', 'seneng'),
+      for (var i = 0; i < 10; i++) _manual('hujan', 'sedih'),
+      for (var i = 0; i < 3; i++) _manual('jalan', 'santai'),
+      for (var i = 0; i < 3; i++) _manual('kantuk', 'capek'),
+      for (var i = 0; i < 3; i++) _manual('tertawa', 'seneng'),
       for (var i = 0; i < 5; i++)
         Entry(
           date: '2026-01-01',
@@ -79,10 +88,48 @@ void main() {
     );
   });
 
-  test('uses Naive Bayes once 20 manual entries across moods exist', () {
+  test('uses Naive Bayes once 20 manual entries cover all four moods', () {
+    final model = _readyModel();
+
+    expect(
+      moodFor(text: 'hujannnn', mood: '', moodManual: false, model: model),
+      'sedih',
+    );
+    expect(
+      moodFor(text: 'jalan', mood: '', moodManual: false, model: model),
+      'santai',
+    );
+    expect(
+      moodFor(text: 'kantuk', mood: '', moodManual: false, model: model),
+      'capek',
+    );
+    expect(
+      moodFor(text: 'tertawa', mood: '', moodManual: false, model: model),
+      'seneng',
+    );
+  });
+
+  test('uses keywords when one mood has fewer than 3 entries', () {
     final entries = [
-      for (var i = 0; i < 10; i++) _manual('hujannnn', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('jalan', 'santai'),
+      for (var i = 0; i < 11; i++) _manual('hujan', 'sedih'),
+      for (var i = 0; i < 4; i++) _manual('tertawa', 'seneng'),
+      for (var i = 0; i < 3; i++) _manual('kantuk', 'capek'),
+      for (var i = 0; i < 2; i++) _manual('jalan', 'santai'),
+    ];
+    final model = NaiveBayesMood.train(entries);
+
+    expect(
+      moodFor(text: 'hujan', mood: '', moodManual: false, model: model),
+      '',
+    );
+  });
+
+  test('uses Naive Bayes once every mood has at least 3 entries', () {
+    final entries = [
+      for (var i = 0; i < 11; i++) _manual('hujan', 'sedih'),
+      for (var i = 0; i < 4; i++) _manual('tertawa', 'seneng'),
+      for (var i = 0; i < 3; i++) _manual('kantuk', 'capek'),
+      for (var i = 0; i < 3; i++) _manual('jalan', 'santai'),
     ];
     final model = NaiveBayesMood.train(entries);
 
@@ -93,18 +140,6 @@ void main() {
     expect(
       moodFor(text: 'jalan', mood: '', moodManual: false, model: model),
       'santai',
-    );
-  });
-
-  test('needs at least two moods before using Naive Bayes', () {
-    final entries = [
-      for (var i = 0; i < 20; i++) _manual('senang', 'sedih'),
-    ];
-    final model = NaiveBayesMood.train(entries);
-
-    expect(
-      moodFor(text: 'senang', mood: '', moodManual: false, model: model),
-      'seneng',
     );
   });
 
@@ -122,22 +157,16 @@ void main() {
   });
 
   test('manual mood is never overwritten by Naive Bayes', () {
-    final model = NaiveBayesMood.train([
-      for (var i = 0; i < 10; i++) _manual('senang', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('jalan', 'santai'),
-    ]);
+    final model = _readyModel();
 
     expect(
-      moodFor(text: 'senang', mood: 'seneng', moodManual: true, model: model),
+      moodFor(text: 'hujan', mood: 'seneng', moodManual: true, model: model),
       'seneng',
     );
   });
 
   test('empty manual mood falls through to Naive Bayes', () {
-    final model = NaiveBayesMood.train([
-      for (var i = 0; i < 10; i++) _manual('hujan', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('jalan', 'santai'),
-    ]);
+    final model = _readyModel();
 
     expect(
       moodFor(text: 'hujan', mood: '', moodManual: true, model: model),
@@ -146,10 +175,7 @@ void main() {
   });
 
   test('falls back to keywords when Naive Bayes knows no input tokens', () {
-    final model = NaiveBayesMood.train([
-      for (var i = 0; i < 10; i++) _manual('hujan', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('jalan', 'santai'),
-    ]);
+    final model = _readyModel();
 
     expect(
       moodFor(text: 'senang', mood: '', moodManual: false, model: model),
@@ -163,8 +189,10 @@ void main() {
 
   test('skips words after negation when training and predicting', () {
     final model = NaiveBayesMood.train([
-      for (var i = 0; i < 10; i++) _manual('hujan', 'sedih'),
-      for (var i = 0; i < 10; i++) _manual('tidak kopi santai', 'santai'),
+      for (var i = 0; i < 5; i++) _manual('hujan', 'sedih'),
+      for (var i = 0; i < 5; i++) _manual('tidak kopi santai', 'santai'),
+      for (var i = 0; i < 5; i++) _manual('kantuk', 'capek'),
+      for (var i = 0; i < 5; i++) _manual('tertawa', 'seneng'),
     ]);
 
     expect(model.guess('kopi'), '');
