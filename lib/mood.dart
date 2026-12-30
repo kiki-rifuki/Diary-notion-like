@@ -4,7 +4,7 @@ import 'entry.dart';
 
 const List<String> moodValues = ['seneng', 'santai', 'capek', 'sedih'];
 const int naiveBayesMinManualEntries = 20;
-const int naiveBayesMinMoods = 2;
+const int naiveBayesMinPerMood = 3;
 
 const Map<String, List<String>> _moodKeywords = {
   'seneng': [
@@ -180,10 +180,8 @@ class NaiveBayesMood {
         vocabulary.add(token);
       }
     }
-    final moodsWithData =
-        moodCounts.values.where((count) => count > 0).length;
     final ready = total >= naiveBayesMinManualEntries &&
-        moodsWithData >= naiveBayesMinMoods;
+        moodCounts.values.every((count) => count >= naiveBayesMinPerMood);
     return NaiveBayesMood._(
       ready: ready,
       total: total,
