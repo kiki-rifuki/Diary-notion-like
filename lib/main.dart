@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -8,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'entry.dart';
 import 'entry_store.dart';
 import 'mood.dart';
+import 'recap.dart';
 
 const Color _paper = Color(0xFFF7F2E7);
 const Color _ink = Color(0xFF2A2520);
@@ -24,6 +26,23 @@ const List<String> _months = [
   'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
   'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
 ];
+const List<String> _monthNames = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+bool _reduceMotion(BuildContext context) =>
+    MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+
+Widget _heroPhoto(
+  BuildContext context, {
+  required String tag,
+  required Widget child,
+  bool enabled = true,
+}) {
+  if (!enabled || _reduceMotion(context)) return child;
+  return Hero(tag: tag, child: child);
+}
 
 String _formatDate(String date) {
   final parts = date.split('-');
@@ -199,6 +218,17 @@ class _EntryListScreenState extends State<EntryListScreen> {
     if (mounted) _load();
   }
 
+  Future<void> _openRecap() async {
+    final store = _store;
+    if (store == null) return;
+    final recap = buildRecap(_entries, recapYearFor(DateTime.now()));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => RecapStoryScreen(store: store, recap: recap),
+      ),
+    );
+  }
+
   Future<void> _export() async {
     final store = _store;
     if (store == null || _entries.isEmpty) return;
@@ -261,6 +291,11 @@ class _EntryListScreenState extends State<EntryListScreen> {
       appBar: AppBar(
         title: const Text('Diary'),
         actions: [
+          TextButton.icon(
+            onPressed: _store == null ? null : _openRecap,
+            icon: const Icon(Icons.auto_stories_outlined),
+            label: const Text('Rekap'),
+          ),
           IconButton(
             icon: const Icon(Icons.share_outlined),
             tooltip: 'Bagikan export',
@@ -351,13 +386,17 @@ class _EntryListScreenState extends State<EntryListScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (photoFile != null)
-                      Image.file(
-                        photoFile,
-                        height: 160,
-                        fit: BoxFit.cover,
-                        cacheWidth: 800,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const SizedBox.shrink(),
+                      _heroPhoto(
+                        context,
+                        tag: 'photo-${entry.date}-${entry.photo}',
+                        child: Image.file(
+                          photoFile,
+                          height: 160,
+                          fit: BoxFit.cover,
+                          cacheWidth: 800,
+                          errorBuilder: (context, error, stackTrace) =>
+                              const SizedBox.shrink(),
+                        ),
                       ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
@@ -454,7 +493,7 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
   late String _mood;
   late bool _moodManual;
   String? _photo;
-  late final bool _favorite;
+  late bool _favorite;
   Timer? _timer;
   bool _dirty = false;
   bool _canPop = true;
@@ -495,6 +534,16 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
     setState(() {
       _mood = mood;
       _moodManual = true;
+      _dirty = true;
+      _canPop = false;
+    });
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 500), _flush);
+  }
+
+  void _toggleFavorite() {
+    setState(() {
+      _favorite = !_favorite;
       _dirty = true;
       _canPop = false;
     });
@@ -641,16 +690,22 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
                       alignment: Alignment.center,
                       child: const Text('Foto tidak ditemukan'),
                     )
-                  : Image.file(
-                      photoFile,
-                      height: 160,
-                      fit: BoxFit.cover,
-                      cacheWidth: 1280,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        height: 120,
-                        color: _moodNeutral,
-                        alignment: Alignment.center,
-                        child: const Text('Foto tidak ditemukan'),
+                  : _heroPhoto(
+                      context,
+                      tag: 'photo-${widget.date}-$_photo',
+                      enabled: widget.initial?.photo == _photo,
+                      child: Image.file(
+                        photoFile,
+                        height: 160,
+                        fit: BoxFit.cover,
+                        cacheWidth: 1280,
+                        errorBuilder: (context, error, stackTrace) =>
+                            Container(
+                          height: 120,
+                          color: _moodNeutral,
+                          alignment: Alignment.center,
+                          child: const Text('Foto tidak ditemukan'),
+                        ),
                       ),
                     ),
             ),
@@ -732,7 +787,17 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(_formatDate(widget.date))),
+        appBar: AppBar(
+          title: Text(_formatDate(widget.date)),
+          actions: [
+            IconButton(
+              icon: Icon(_favorite ? Icons.star : Icons.star_border),
+              tooltip: _favorite ? 'Hapus dari favorit' : 'Tandai favorit',
+              color: _favorite ? _accent : null,
+              onPressed: _toggleFavorite,
+            ),
+          ],
+        ),
         body: SafeArea(
           child: Column(
             children: [
@@ -780,6 +845,704 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+Future<void> _setSystemUiMode(SystemUiMode mode) async {
+  try {
+    await SystemChrome.setEnabledSystemUIMode(mode);
+  } catch (_) {
+    // System UI mode is best effort.
+  }
+}
+
+class _RecapSlide {
+  const _RecapSlide({
+    required this.color,
+    required this.foreground,
+    required this.child,
+  });
+
+  final Color color;
+  final Color foreground;
+  final Widget child;
+}
+
+class RecapStoryScreen extends StatefulWidget {
+  const RecapStoryScreen({
+    super.key,
+    required this.store,
+    required this.recap,
+  });
+
+  final EntryStore store;
+  final Recap recap;
+
+  @override
+  State<RecapStoryScreen> createState() => _RecapStoryScreenState();
+}
+
+class _RecapStoryScreenState extends State<RecapStoryScreen> {
+  final PageController _controller = PageController();
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_setSystemUiMode(SystemUiMode.immersiveSticky));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    unawaited(_setSystemUiMode(SystemUiMode.edgeToEdge));
+    super.dispose();
+  }
+
+  int get _slideCount => widget.recap.isEmpty ? 1 : 7;
+
+  void _next(bool reduceMotion) {
+    if (_page >= _slideCount - 1) return;
+    final target = _page + 1;
+    if (reduceMotion) {
+      _controller.jumpToPage(target);
+      setState(() => _page = target);
+    } else {
+      unawaited(
+        _controller.nextPage(
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = _reduceMotion(context);
+    final slides = _slides(widget.recap, reduceMotion);
+    final overlayColor = slides[_page.clamp(0, slides.length - 1)].foreground;
+
+    return Scaffold(
+      backgroundColor: slides.first.color,
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _controller,
+            itemCount: slides.length,
+            onPageChanged: (index) => setState(() => _page = index),
+            itemBuilder: (context, index) {
+              final slide = slides[index];
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _next(reduceMotion),
+                child: ColoredBox(
+                  color: slide.color,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 64, 24, 32),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 360),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, child) => Opacity(
+                          opacity: value,
+                          child: Transform.translate(
+                            offset: Offset(0, 18 * (1 - value)),
+                            child: child,
+                          ),
+                        ),
+                        child: slide.child,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: (_page + 1) / slides.length,
+                          minHeight: 4,
+                          backgroundColor: overlayColor.withAlpha(64),
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(overlayColor),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Tutup rekap',
+                      icon: const Icon(Icons.close),
+                      color: overlayColor,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<_RecapSlide> _slides(Recap recap, bool reduceMotion) {
+    const light = Color(0xFFFBF5EB);
+    const dark = _ink;
+    if (recap.isEmpty) {
+      return [
+        _RecapSlide(
+          color: const Color(0xFF5B4A3F),
+          foreground: light,
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.auto_stories_outlined,
+                    color: light, size: 56),
+                const SizedBox(height: 20),
+                Text(
+                  'Belum ada catatan di ${recap.year}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: light,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ];
+    }
+
+    return [
+      _RecapSlide(
+        color: _accent,
+        foreground: light,
+        child: _cover(recap, light, reduceMotion),
+      ),
+      _RecapSlide(
+        color: const Color(0xFF2E5A4C),
+        foreground: light,
+        child: _busiestMonth(recap, light, reduceMotion),
+      ),
+      _RecapSlide(
+        color: const Color(0xFF3C4C7C),
+        foreground: light,
+        child: _streak(recap, light, reduceMotion),
+      ),
+      _RecapSlide(
+        color: recap.topMood == null ? _moodNeutral : _moodColor(recap.topMood!),
+        foreground: dark,
+        child: _mood(recap, dark, reduceMotion),
+      ),
+      _RecapSlide(
+        color: const Color(0xFF5A4632),
+        foreground: light,
+        child: _word(recap, light, reduceMotion),
+      ),
+      _RecapSlide(
+        color: _ink,
+        foreground: light,
+        child: _favoritePhoto(recap, light),
+      ),
+      _RecapSlide(
+        color: const Color(0xFFEDE1C8),
+        foreground: dark,
+        child: _poster(recap, dark),
+      ),
+    ];
+  }
+
+  Widget _count(int value, Color color, bool reduceMotion, double fontSize) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: value.toDouble()),
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 850),
+      curve: Curves.easeOutCubic,
+      builder: (context, current, _) => Text(
+        '${current.round()}',
+        style: TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w700,
+          height: 1.05,
+        ),
+      ),
+    );
+  }
+
+  Widget _cover(Recap recap, Color fg, bool reduceMotion) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Rekap ${recap.year}',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg,
+              fontSize: 28,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 24),
+          _count(recap.totalEntries, fg, reduceMotion, 92),
+          const SizedBox(height: 6),
+          Text(
+            'catatan',
+            style: TextStyle(color: fg.withAlpha(217), fontSize: 20),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _busiestMonth(Recap recap, Color fg, bool reduceMotion) {
+    final month = recap.busiestMonth;
+    return Column(
+      children: [
+        Text(
+          'Bulan teramai',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: fg.withAlpha(217),
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (month == null)
+          Expanded(
+            child: Center(
+              child: Text(
+                'Belum ada catatan',
+                style: TextStyle(color: fg, fontSize: 24),
+              ),
+            ),
+          )
+        else ...[
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _monthNames[month - 1],
+              style: TextStyle(
+                color: fg,
+                fontSize: 40,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${recap.busiestMonthCount} catatan',
+            style: TextStyle(color: fg.withAlpha(217), fontSize: 16),
+          ),
+          const SizedBox(height: 20),
+          Expanded(child: _monthChart(recap, fg, reduceMotion)),
+        ],
+      ],
+    );
+  }
+
+  Widget _monthChart(Recap recap, Color fg, bool reduceMotion) {
+    var maxCount = 0;
+    for (final count in recap.monthCounts) {
+      if (count > maxCount) maxCount = count;
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < 12; i++)
+          Expanded(
+            child: Semantics(
+              label: '${_monthNames[i]}: ${recap.monthCounts[i]} catatan',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(
+                            begin: 0,
+                            end: maxCount == 0
+                                ? 0
+                                : recap.monthCounts[i] / maxCount,
+                          ),
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 700),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, value, _) =>
+                              FractionallySizedBox(
+                            heightFactor: value,
+                            widthFactor: 0.6,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: recap.busiestMonth == i + 1
+                                    ? const Color(0xFFFFD166)
+                                    : fg.withAlpha(115),
+                                borderRadius: const BorderRadius.vertical(
+                                  top: Radius.circular(4),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _months[i],
+                      style: TextStyle(
+                        color: fg.withAlpha(217),
+                        fontSize: 10,
+                        fontWeight: recap.busiestMonth == i + 1
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _streak(Recap recap, Color fg, bool reduceMotion) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Streak terpanjang',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg.withAlpha(217),
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (recap.longestStreak == 0)
+            Text(
+              'Belum ada streak',
+              style: TextStyle(
+                color: fg,
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+              ),
+            )
+          else ...[
+            _count(recap.longestStreak, fg, reduceMotion, 96),
+            const SizedBox(height: 8),
+            Text(
+              'hari beruntun',
+              style: TextStyle(color: fg.withAlpha(217), fontSize: 20),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _mood(Recap recap, Color fg, bool reduceMotion) {
+    final mood = recap.topMood;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Mood terbanyak',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg.withAlpha(180),
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (mood == null)
+            Text(
+              'Belum ada mood',
+              style: TextStyle(
+                color: fg,
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+              ),
+            )
+          else ...[
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _moodLabel(mood),
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 52,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _count(recap.topMoodCount, fg, reduceMotion, 72),
+            const SizedBox(height: 4),
+            Text(
+              'catatan',
+              style: TextStyle(color: fg.withAlpha(180), fontSize: 20),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _word(Recap recap, Color fg, bool reduceMotion) {
+    final word = recap.topWord;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Kata tersering',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: fg.withAlpha(217),
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (word == null)
+            Text(
+              'Belum ada kata',
+              style: TextStyle(
+                color: fg,
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+              ),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  word,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 56,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _count(recap.topWordCount, fg, reduceMotion, 72),
+            const SizedBox(height: 4),
+            Text(
+              'kali muncul',
+              style: TextStyle(color: fg.withAlpha(217), fontSize: 20),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _favoritePhoto(Recap recap, Color fg) {
+    final entry = recap.favoritePhotoEntry;
+    final file = widget.store.photoFile(entry?.photo);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Foto favorit',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: fg.withAlpha(217),
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Expanded(
+          child: entry == null || file == null
+              ? _noFavorite(fg)
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.file(
+                    file,
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                    errorBuilder: (context, error, stackTrace) =>
+                        _noFavorite(fg),
+                  ),
+                ),
+        ),
+        if (entry != null && file != null) ...[
+          const SizedBox(height: 16),
+          Text(
+            _formatDate(entry.date),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: fg.withAlpha(230), fontSize: 16),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _noFavorite(Color fg) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.star_border, color: fg, size: 64),
+          const SizedBox(height: 12),
+          Text(
+            'Belum ada foto favorit',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: fg, fontSize: 20),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _poster(Recap recap, Color fg) {
+    final muted = fg.withAlpha(180);
+    final fav = recap.favoritePhotoEntry;
+    final favFile = widget.store.photoFile(fav?.photo);
+    Widget placeholder() => Container(
+          width: 96,
+          height: 96,
+          decoration: BoxDecoration(
+            color: fg.withAlpha(26),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(Icons.photo_outlined, color: muted),
+        );
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Rekap ${recap.year}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: fg,
+                fontSize: 28,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Center(
+              child: favFile == null
+                  ? placeholder()
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.file(
+                        favFile,
+                        width: 96,
+                        height: 96,
+                        fit: BoxFit.cover,
+                        cacheWidth: 256,
+                        errorBuilder: (context, error, stackTrace) =>
+                            placeholder(),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 24),
+            _posterRow(
+              'Total',
+              '${recap.totalEntries} catatan',
+              fg,
+              muted,
+            ),
+            _posterRow(
+              'Bulan teramai',
+              recap.busiestMonth == null
+                  ? '-'
+                  : '${_monthNames[recap.busiestMonth! - 1]} '
+                      '(${recap.busiestMonthCount})',
+              fg,
+              muted,
+            ),
+            _posterRow(
+              'Streak',
+              '${recap.longestStreak} hari',
+              fg,
+              muted,
+            ),
+            _posterRow(
+              'Mood terbanyak',
+              recap.topMood == null
+                  ? '-'
+                  : '${_moodLabel(recap.topMood!)} (${recap.topMoodCount})',
+              fg,
+              muted,
+            ),
+            _posterRow(
+              'Kata tersering',
+              recap.topWord == null
+                  ? '-'
+                  : '${recap.topWord} (${recap.topWordCount})',
+              fg,
+              muted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _posterRow(String label, String value, Color fg, Color muted) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: muted, fontSize: 14),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: fg,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
