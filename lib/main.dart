@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -91,6 +92,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
     });
     try {
       final store = await EntryStore.open();
+      final recovered = await _recoverLostPhoto(store);
       final result = await store.readAll();
       if (!mounted) return;
       setState(() {
@@ -99,6 +101,11 @@ class _EntryListScreenState extends State<EntryListScreen> {
         _corrupted = result.corrupted;
         _loading = false;
       });
+      if (recovered != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(recovered)),
+        );
+      }
       if (result.corrupted.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -112,6 +119,42 @@ class _EntryListScreenState extends State<EntryListScreen> {
         _loading = false;
         _error = 'Gagal membaca catatan: $e';
       });
+    }
+  }
+
+  Future<String?> _recoverLostPhoto(EntryStore store) async {
+    LostDataResponse response;
+    try {
+      response = await ImagePicker().retrieveLostData();
+    } catch (_) {
+      await store.takePendingPhotoDate();
+      return null;
+    }
+    final date = await store.takePendingPhotoDate();
+    if (response.isEmpty) return null;
+    final file = response.files?.firstOrNull ?? response.file;
+    if (response.exception != null || file == null || date == null) {
+      return 'Foto sebelumnya gagal dipulihkan.';
+    }
+    String? newPhoto;
+    try {
+      final existing = await store.read(date);
+      newPhoto = await store.importPhoto(date, file.path);
+      final base = existing ?? Entry(date: date, text: '');
+      await store.save(
+        Entry(
+          date: date,
+          text: base.text,
+          mood: base.mood,
+          moodManual: base.moodManual,
+          photo: newPhoto,
+          favorite: base.favorite,
+        ),
+      );
+      return 'Foto berhasil dipulihkan.';
+    } catch (e) {
+      if (newPhoto != null) await store.deletePhoto(newPhoto);
+      return 'Gagal memulihkan foto: $e';
     }
   }
 
@@ -162,7 +205,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
       final file = await store.export(temp);
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path, mimeType: 'application/json')],
+          files: [XFile(file.path, mimeType: 'application/zip')],
           subject: 'Diary export ${EntryStore.today()}',
         ),
       );
@@ -289,6 +332,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
         itemBuilder: (context, index) {
           final entry = _entries[index];
           final moodLabel = _moodLabel(entry.mood);
+          final photoFile = _store?.photoFile(entry.photo);
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Card(
@@ -301,64 +345,80 @@ class _EntryListScreenState extends State<EntryListScreen> {
               ),
               child: InkWell(
                 onTap: () => _openEntry(entry),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (photoFile != null)
+                      Image.file(
+                        photoFile,
+                        height: 160,
+                        fit: BoxFit.cover,
+                        cacheWidth: 800,
+                        errorBuilder: (context, error, stackTrace) =>
+                            const SizedBox.shrink(),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    _formatDate(entry.date),
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                      color: _accent,
-                                    ),
-                                  ),
-                                ),
-                                if (moodLabel.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: Text(
-                                      moodLabel,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: _hint,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _formatDate(entry.date),
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          color: _accent,
+                                        ),
                                       ),
                                     ),
+                                    if (moodLabel.isNotEmpty)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 8),
+                                        child: Text(
+                                          moodLabel,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: _hint,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  entry.text.trim().isEmpty
+                                      ? '(kosong)'
+                                      : entry.text,
+                                  maxLines: 4,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    height: 1.4,
+                                    color: _ink,
                                   ),
+                                ),
                               ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              entry.text.trim().isEmpty
-                                  ? '(kosong)'
-                                  : entry.text,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 20,
-                                height: 1.4,
-                                color: _ink,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip:
+                                'Hapus catatan ${_formatDate(entry.date)}',
+                            onPressed: () => _confirmDelete(entry),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: 'Hapus catatan ${_formatDate(entry.date)}',
-                        onPressed: () => _confirmDelete(entry),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -389,7 +449,7 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
   late final TextEditingController _controller;
   late String _mood;
   late bool _moodManual;
-  late final String? _photo;
+  String? _photo;
   late final bool _favorite;
   Timer? _timer;
   bool _dirty = false;
@@ -433,11 +493,187 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
     _timer = Timer(const Duration(milliseconds: 500), _flush);
   }
 
+  Future<void> _pickPhoto() async {
+    await _flush();
+    if (!mounted) return;
+    try {
+      await widget.store.setPendingPhotoDate(widget.date);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal membuka galeri: $e')),
+        );
+      }
+      return;
+    }
+    XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 80,
+      );
+    } catch (e) {
+      await widget.store.takePendingPhotoDate();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memilih foto: $e')),
+        );
+      }
+      return;
+    }
+    if (picked == null) {
+      await widget.store.takePendingPhotoDate();
+      return;
+    }
+    await _applyPhoto(picked.path);
+    await widget.store.takePendingPhotoDate();
+  }
+
+  Future<void> _applyPhoto(String sourcePath) async {
+    String newPhoto;
+    try {
+      newPhoto = await widget.store.importPhoto(widget.date, sourcePath);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menyimpan foto: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) {
+      await widget.store.deletePhoto(newPhoto);
+      return;
+    }
+    final text = _controller.text;
+    try {
+      await widget.store.save(
+        Entry(
+          date: widget.date,
+          text: text,
+          mood: _mood,
+          moodManual: _moodManual && _mood.isNotEmpty,
+          photo: newPhoto,
+          favorite: _favorite,
+        ),
+      );
+    } catch (e) {
+      await widget.store.deletePhoto(newPhoto);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menyimpan foto: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _photo = newPhoto;
+      if (_controller.text == text) {
+        _dirty = false;
+        _canPop = true;
+      }
+    });
+  }
+
+  Future<void> _removePhoto() async {
+    if (_photo == null) return;
+    _timer?.cancel();
+    final text = _controller.text;
+    try {
+      if (widget.initial == null && text.trim().isEmpty) {
+        await widget.store.delete(widget.date);
+      } else {
+        await widget.store.save(
+          Entry(
+            date: widget.date,
+            text: text,
+            mood: _mood,
+            moodManual: _moodManual && _mood.isNotEmpty,
+            photo: null,
+            favorite: _favorite,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal menghapus foto: $e')),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _photo = null;
+      if (_controller.text == text) {
+        _dirty = false;
+        _canPop = true;
+      }
+    });
+  }
+
+  Widget _buildPhotoControls() {
+    final photoFile = widget.store.photoFile(_photo);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_photo != null) ...[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: photoFile == null
+                  ? Container(
+                      height: 120,
+                      color: _moodNeutral,
+                      alignment: Alignment.center,
+                      child: const Text('Foto tidak ditemukan'),
+                    )
+                  : Image.file(
+                      photoFile,
+                      height: 160,
+                      fit: BoxFit.cover,
+                      cacheWidth: 1280,
+                      errorBuilder: (context, error, stackTrace) => Container(
+                        height: 120,
+                        color: _moodNeutral,
+                        alignment: Alignment.center,
+                        child: const Text('Foto tidak ditemukan'),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _pickPhoto,
+                icon: const Icon(Icons.photo_library_outlined),
+                label: Text(_photo == null ? 'Tambah foto' : 'Ganti foto'),
+              ),
+              if (_photo != null)
+                TextButton.icon(
+                  onPressed: _removePhoto,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Hapus foto'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _flush() async {
     _timer?.cancel();
     if (!_dirty) return;
     final text = _controller.text;
-    if (widget.initial == null && text.trim().isEmpty) {
+    if (widget.initial == null && text.trim().isEmpty && _photo == null) {
       if (mounted) {
         setState(() {
           _dirty = false;
@@ -509,6 +745,7 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
                   ),
                 ),
               ),
+              _buildPhotoControls(),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
