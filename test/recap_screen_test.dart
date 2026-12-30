@@ -16,9 +16,7 @@ Widget _app(Widget child) => MaterialApp(
 
 void main() {
   testWidgets('recap story shows an empty state safely', (tester) async {
-    final dir = await Directory.systemTemp.createTemp('diary_recap_empty');
-    addTearDown(() => dir.delete(recursive: true));
-    final store = EntryStore(dir);
+    final store = EntryStore(Directory(''));
 
     await tester.pumpWidget(
       _app(
@@ -36,9 +34,7 @@ void main() {
 
   testWidgets('recap story advances on tap with reduced motion',
       (tester) async {
-    final dir = await Directory.systemTemp.createTemp('diary_recap_tap');
-    addTearDown(() => dir.delete(recursive: true));
-    final store = EntryStore(dir);
+    final store = EntryStore(Directory(''));
     const entry = Entry(
       date: '2026-03-05',
       text: 'Hujan turun',
