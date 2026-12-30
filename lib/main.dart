@@ -176,6 +176,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
           store: store,
           date: date,
           initial: existing,
+          model: NaiveBayesMood.train(_entries),
         ),
       ),
     );
@@ -191,6 +192,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
           store: store,
           date: entry.date,
           initial: entry,
+          model: NaiveBayesMood.train(_entries),
         ),
       ),
     );
@@ -434,11 +436,13 @@ class EntryEditorScreen extends StatefulWidget {
     super.key,
     required this.store,
     required this.date,
+    required this.model,
     this.initial,
   });
 
   final EntryStore store;
   final String date;
+  final NaiveBayesMood model;
   final Entry? initial;
 
   @override
@@ -476,7 +480,12 @@ class _EntryEditorScreenState extends State<EntryEditorScreen> {
     setState(() {
       _dirty = true;
       _canPop = false;
-      _mood = moodFor(text: text, mood: _mood, moodManual: _moodManual);
+      _mood = moodFor(
+        text: text,
+        mood: _mood,
+        moodManual: _moodManual,
+        model: widget.model,
+      );
     });
     _timer?.cancel();
     _timer = Timer(const Duration(milliseconds: 500), _flush);
