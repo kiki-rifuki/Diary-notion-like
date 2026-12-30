@@ -46,4 +46,8 @@ void main() {
   test('uses last matching mood on a tie', () {
     expect(guessMood('capek tapi senang'), 'seneng');
   });
+
+  test('counts banget after a mood word twice', () {
+    expect(guessMood('sedih banget hari ini seneng'), 'sedih');
+  });
 }

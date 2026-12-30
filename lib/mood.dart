@@ -84,7 +84,8 @@ String guessMood(String text) {
   final scores = <String, int>{};
   String? last;
   var skipNext = false;
-  for (final rawToken in tokens) {
+  for (var i = 0; i < tokens.length; i++) {
+    final rawToken = tokens[i];
     if (rawToken.isEmpty) continue;
     final token = _squashRepeats(rawToken);
     if (skipNext) {
@@ -97,7 +98,11 @@ String guessMood(String text) {
     }
     final mood = _moodOf(token);
     if (mood == null) continue;
-    scores[mood] = (scores[mood] ?? 0) + 1;
+    var score = (scores[mood] ?? 0) + 1;
+    if (i + 1 < tokens.length && _squashRepeats(tokens[i + 1]) == 'banget') {
+      score++;
+    }
+    scores[mood] = score;
     last = mood;
   }
   var best = '';
