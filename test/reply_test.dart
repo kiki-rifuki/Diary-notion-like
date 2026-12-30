@@ -47,6 +47,35 @@ void main() {
     expect(crisisReply, isNot(contains('kamu')));
   });
 
+  test('alternates questions with short non-question reactions', () {
+    final question = replyFor('senang banget');
+    expect(question, contains('?'));
+    final reaction = replyFor('senang banget', recent: [question]);
+    expect(reaction, isNot(contains('?')));
+    final third = replyFor('senang banget', recent: [question, reaction]);
+    expect(third, contains('?'));
+  });
+
+  test('after a crisis the rest of the session stays on the safe message', () {
+    for (final input in [
+      'senang banget',
+      'liburan seru banget',
+      'kerjaan lancar terus',
+      'makan enak',
+    ]) {
+      expect(replyFor(input, afterCrisis: true), crisisReply, reason: input);
+      expect(
+        replyFor(
+          input,
+          afterCrisis: true,
+          recent: const ['Wah, seru banget kelihatannya.'],
+        ),
+        crisisReply,
+        reason: input,
+      );
+    }
+  });
+
   test('mood from mood.dart selects a different reply pool', () {
     final seneng = _sample('senang banget');
     final sedih = _sample('sedih banget');
@@ -101,8 +130,12 @@ void main() {
       'makan',
       'hujan',
     ]) {
+      final recent = <String>[];
       for (var i = 0; i < 30; i++) {
-        expect(replyFor(input), isNot(matches(banned)), reason: input);
+        final reply = replyFor(input, recent: recent);
+        expect(reply, isNot(matches(banned)), reason: input);
+        recent.add(reply);
+        if (recent.length > 5) recent.removeAt(0);
       }
     }
   });

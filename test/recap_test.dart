@@ -34,6 +34,13 @@ void main() {
     expect(recap.busiestMonthCount, 0);
     expect(recap.monthCounts, List.filled(12, 0));
     expect(recap.longestStreak, 0);
+    expect(recap.entryDates, isEmpty);
+    expect(recap.moodCounts, {
+      'seneng': 0,
+      'santai': 0,
+      'capek': 0,
+      'sedih': 0,
+    });
     expect(recap.topMood, isNull);
     expect(recap.topMoodCount, 0);
     expect(recap.topWord, isNull);
@@ -49,6 +56,9 @@ void main() {
     expect(recap.busiestMonth, 3);
     expect(recap.busiestMonthCount, 1);
     expect(recap.longestStreak, 1);
+    expect(recap.entryDates, {'2026-03-05'});
+    expect(recap.moodCounts['sedih'], 1);
+    expect(recap.moodCounts['seneng'], 0);
     expect(recap.topMood, 'sedih');
     expect(recap.topMoodCount, 1);
     expect(recap.topWord, 'hujan');
@@ -119,6 +129,20 @@ void main() {
       _entry('2026-01-01', text: 'yang dan di'),
     ], 2026);
     expect(stopwordsOnly.topWord, isNull);
+  });
+
+  test('keeps normalized real dates and drops impossible dates', () {
+    final recap = buildRecap([
+      _entry('2026-3-5', mood: 'seneng'),
+      _entry('2026-02-31', mood: 'sedih'),
+      _entry('2026-02-29', mood: 'sedih'),
+      _entry('2025-02-28', mood: 'sedih'),
+    ], 2026);
+
+    expect(recap.entryDates, {'2026-03-05'});
+    expect(recap.totalEntries, 1);
+    expect(recap.moodCounts['seneng'], 1);
+    expect(recap.moodCounts['sedih'], 0);
   });
 
   test('picks the latest favorite entry that has a photo', () {

@@ -93,6 +93,8 @@ class Recap {
     required this.busiestMonthCount,
     required this.monthCounts,
     required this.longestStreak,
+    required this.entryDates,
+    required this.moodCounts,
     required this.topMood,
     required this.topMoodCount,
     required this.topWord,
@@ -106,6 +108,8 @@ class Recap {
   final int busiestMonthCount;
   final List<int> monthCounts;
   final int longestStreak;
+  final Set<String> entryDates;
+  final Map<String, int> moodCounts;
   final String? topMood;
   final int topMoodCount;
   final String? topWord;
@@ -118,6 +122,7 @@ class Recap {
 Recap buildRecap(Iterable<Entry> entries, int year) {
   final yearEntries = <Entry>[];
   final dates = <String, DateTime>{};
+  final entryDates = <String>{};
   final monthCounts = List<int>.filled(12, 0);
   final moodCounts = <String, int>{
     for (final mood in moodValues) mood: 0,
@@ -130,6 +135,7 @@ Recap buildRecap(Iterable<Entry> entries, int year) {
     if (date == null || date.year != year) continue;
     yearEntries.add(entry);
     dates[entry.date] = date;
+    entryDates.add(_iso(date));
     monthCounts[date.month - 1] = monthCounts[date.month - 1] + 1;
     if (moodValues.contains(entry.mood)) {
       moodCounts[entry.mood] = (moodCounts[entry.mood] ?? 0) + 1;
@@ -196,6 +202,8 @@ Recap buildRecap(Iterable<Entry> entries, int year) {
     busiestMonthCount: busiestMonthCount,
     monthCounts: List<int>.unmodifiable(monthCounts),
     longestStreak: longestStreak,
+    entryDates: Set<String>.unmodifiable(entryDates),
+    moodCounts: Map<String, int>.unmodifiable(moodCounts),
     topMood: topMood,
     topMoodCount: topMoodCount,
     topWord: topWord,
@@ -203,6 +211,11 @@ Recap buildRecap(Iterable<Entry> entries, int year) {
     favoritePhotoEntry: favoritePhoto,
   );
 }
+
+String _iso(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
 
 DateTime? _parseDate(String value) {
   final parts = value.split('-');

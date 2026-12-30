@@ -4,6 +4,7 @@ import 'package:diary/entry.dart';
 import 'package:diary/entry_store.dart';
 import 'package:diary/main.dart';
 import 'package:diary/mood.dart';
+import 'package:diary/reply.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -68,6 +69,34 @@ void main() {
     await tester.pump();
     expect(store.entries['2026-03-05']?.text, 'ngopi santai\nhujan lagi');
     await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('crisis reply keeps the rest of the chat session safe',
+      (tester) async {
+    final store = _MemoryStore();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatScreen(
+          store: store,
+          date: '2026-03-05',
+          model: NaiveBayesMood.train(const []),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'pengen mati');
+    await tester.tap(find.text('Kirim'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'senang banget');
+    await tester.tap(find.text('Kirim'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+
+    expect(find.text(crisisReply), findsNWidgets(2));
+    expect(store.entries['2026-03-05']?.text, 'pengen mati\nsenang banget');
     await tester.pumpAndSettle();
   });
 

@@ -246,6 +246,39 @@ const Map<String, Map<String, String>> _topicReplies = {
   },
 };
 
+const Map<String, List<String>> _reactionReplies = {
+  'seneng': [
+    'Wah, seru banget kelihatannya.',
+    'Mantap, gw ikut seneng dengerinnya.',
+    'Enak banget suasana hatinya lagi bagus.',
+    'Asik, kabar itu bikin ringan.',
+  ],
+  'santai': [
+    'Adem banget suasananya.',
+    'Enak juga tuh, santai.',
+    'Gw ikut tenang dengerinnya.',
+    'Ringan banget rasanya.',
+  ],
+  'capek': [
+    'Berat juga ya, capek banget rasanya.',
+    'Gw paham, energi bisa terkuras banget.',
+    'Kedengerannya melelahkan.',
+    'Capek banget kalau energi habis kayak gitu.',
+  ],
+  'sedih': [
+    'Berat banget rasanya, gw di sini.',
+    'Sedih kayak gitu memang nggak enak.',
+    'Gw turut ngerasain beratnya.',
+    'Nggak apa-apa kalau lagi sedih.',
+  ],
+  '': [
+    'Gw ngerti.',
+    'Oke, gw dengerin.',
+    'Terima kasih udah cerita.',
+    'Gw di sini, santai aja.',
+  ],
+};
+
 final math.Random _random = math.Random();
 
 final List<List<String>> _crisisPhraseTokens = [
@@ -313,8 +346,10 @@ String replyFor(
   String text, {
   NaiveBayesMood? model,
   Iterable<String> recent = const [],
+  bool afterCrisis = false,
 }) {
   if (_isCrisis(_tokens(text, squash: true))) return crisisReply;
+  if (afterCrisis) return crisisReply;
 
   final tokens = _tokens(text);
   final topic = _detectTopic(tokens);
@@ -326,17 +361,29 @@ String replyFor(
   );
   final moodKey = moodValues.contains(mood) ? mood : '';
 
-  final candidates = <String>[
+  final questions = <String>[
     ..._generalReplies[moodKey]!,
     if (topic != null) _topicReplies[topic]![moodKey]!,
   ];
+  final reactions = _reactionReplies[moodKey]!;
   final recentList = recent.toList(growable: false);
   final recentSet = recentList
       .skip(recentList.length > 5 ? recentList.length - 5 : 0)
       .toSet();
-  final available = candidates
-      .where((reply) => !recentSet.contains(reply))
-      .toList(growable: false);
-  final pool = available.isEmpty ? candidates : available;
-  return pool[_random.nextInt(pool.length)];
+  final wantsReaction =
+      recentList.isNotEmpty && recentList.last.contains('?');
+  final primary = wantsReaction ? reactions : questions;
+  final secondary = wantsReaction ? questions : reactions;
+
+  List<String> fresh(List<String> pool) =>
+      pool.where((reply) => !recentSet.contains(reply)).toList(growable: false);
+  final primaryFresh = fresh(primary);
+  if (primaryFresh.isNotEmpty) {
+    return primaryFresh[_random.nextInt(primaryFresh.length)];
+  }
+  final secondaryFresh = fresh(secondary);
+  if (secondaryFresh.isNotEmpty) {
+    return secondaryFresh[_random.nextInt(secondaryFresh.length)];
+  }
+  return primary[_random.nextInt(primary.length)];
 }
