@@ -41,7 +41,7 @@ void main() {
       crisisReply,
     );
     expect(replyFor('sedih banget gak sanggup hidup'), crisisReply);
-    expect(crisisReply, contains('gw'));
+    expect(crisisReply, contains('Gw'));
     expect(crisisReply, contains('lu'));
     expect(crisisReply, contains('112'));
     expect(crisisReply, isNot(contains('kamu')));
