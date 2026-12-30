@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,11 +12,26 @@ import 'entry.dart';
 import 'entry_store.dart';
 import 'mood.dart';
 import 'recap.dart';
+import 'reply.dart';
+
+const Color _dayInk = Color(0xFF131210);
+const Color _dayEmpty = Color(0xFFFF5A1F);
+const Color _dayAccent = Color(0xFFFF5A1F);
+const Color _chatBg = Color(0xFF131210);
+const Color _chatBubble = Color(0xFF2A2824);
+const Color _chatText = Color(0xFFF4F1EA);
+const Map<String, Color> _dayMoodColors = {
+  'seneng': Color(0xFFFFC531),
+  'santai': Color(0xFF7DDBA3),
+  'capek': Color(0xFFB9A6FF),
+  'sedih': Color(0xFF86C5FF),
+};
+
+Color _dayColor(String mood) => _dayMoodColors[mood] ?? _dayEmpty;
 
 const Color _paper = Color(0xFFF7F2E7);
 const Color _ink = Color(0xFF2A2520);
 const Color _accent = Color(0xFFA85237);
-const Color _hint = Color(0xFF6E6559);
 const Color _moodNeutral = Color(0xFFEFE7D8);
 const Map<String, Color> _moodColors = {
   'seneng': Color(0xFFFFE8A3),
@@ -79,58 +96,78 @@ class DiaryApp extends StatelessWidget {
         dividerTheme: DividerThemeData(color: scheme.outlineVariant),
         useMaterial3: true,
       ),
-      home: const EntryListScreen(),
+      home: const HomeScreen(),
     );
   }
 }
 
-class EntryListScreen extends StatefulWidget {
-  const EntryListScreen({super.key});
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key, this.store});
+
+  final EntryStore? store;
 
   @override
-  State<EntryListScreen> createState() => _EntryListScreenState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _EntryListScreenState extends State<EntryListScreen> {
+class _HomeScreenState extends State<HomeScreen> {
   EntryStore? _store;
   List<Entry> _entries = [];
+  Map<String, Entry> _byDate = {};
   List<String> _corrupted = [];
+  List<String> _days = [];
+  int _currentIndex = 0;
+  PageController? _controller;
   bool _loading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    _store = widget.store;
     _load();
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
     setState(() {
-      _loading = _store == null;
+      _loading = _days.isEmpty;
       _error = null;
     });
     try {
-      final store = await EntryStore.open();
-      final recovered = await _recoverLostPhoto(store);
+      final firstLoad = _store == null;
+      final store = _store ?? await EntryStore.open();
+      final recovered = firstLoad && widget.store == null
+          ? await _recoverLostPhoto(store)
+          : null;
       final result = await store.readAll();
+      final notifyCorrupted = result.corrupted.isNotEmpty && _corrupted.isEmpty;
       if (!mounted) return;
       setState(() {
         _store = store;
         _entries = result.entries;
+        _byDate = {for (final entry in result.entries) entry.date: entry};
         _corrupted = result.corrupted;
         _loading = false;
+        if (_days.isEmpty) {
+          _days = _buildDays(result.entries);
+          final today = EntryStore.today();
+          final index = _days.indexOf(today);
+          _currentIndex = index < 0 ? _days.length - 1 : index;
+          _controller?.dispose();
+          _controller = PageController(initialPage: _currentIndex);
+        }
       });
       if (recovered != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(recovered)),
-        );
+        _showError(recovered);
       }
-      if (result.corrupted.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('File rusak dilewati: ${result.corrupted.join(', ')}'),
-          ),
-        );
+      if (notifyCorrupted) {
+        _showError('File rusak dilewati: ${result.corrupted.join(', ')}');
       }
     } catch (e) {
       if (!mounted) return;
@@ -139,6 +176,46 @@ class _EntryListScreenState extends State<EntryListScreen> {
         _error = 'Gagal membaca catatan: $e';
       });
     }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  List<String> _buildDays(List<Entry> entries) {
+    final now = DateTime.now();
+    var start = DateTime(now.year, now.month, now.day);
+    var end = start;
+    for (final entry in entries) {
+      final date = _parseDateString(entry.date);
+      if (date == null) continue;
+      if (date.isBefore(start)) start = date;
+      if (date.isAfter(end)) end = date;
+    }
+    final first = DateTime.utc(start.year, start.month, start.day);
+    final last = DateTime.utc(end.year, end.month, end.day);
+    final days = <String>[];
+    for (var date = first;
+        !date.isAfter(last);
+        date = date.add(const Duration(days: 1))) {
+      days.add('${date.year.toString().padLeft(4, '0')}-'
+          '${date.month.toString().padLeft(2, '0')}-'
+          '${date.day.toString().padLeft(2, '0')}');
+    }
+    return days;
+  }
+
+  DateTime? _parseDateString(String value) {
+    final parts = value.split('-');
+    if (parts.length != 3) return null;
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final day = int.tryParse(parts[2]);
+    if (year == null || month == null || day == null) return null;
+    return DateTime(year, month, day);
   }
 
   Future<String?> _recoverLostPhoto(EntryStore store) async {
@@ -177,39 +254,20 @@ class _EntryListScreenState extends State<EntryListScreen> {
     }
   }
 
-  Future<void> _openToday() async {
+  bool _isCorrupted(String date) => _corrupted.contains('$date.json');
+
+  Future<void> _openChat(String date, Entry? entry) async {
     final store = _store;
     if (store == null) return;
-    final date = EntryStore.today();
-    final name = '$date.json';
-    if (_corrupted.contains(name)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('File $name rusak dan tidak akan ditimpa.')),
-      );
+    if (_isCorrupted(date)) {
+      _showError('File $date.json rusak dan tidak akan ditimpa.');
       return;
     }
-    final existing = _entries.where((entry) => entry.date == date).firstOrNull;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => EntryEditorScreen(
+        builder: (_) => ChatScreen(
           store: store,
           date: date,
-          initial: existing,
-          model: NaiveBayesMood.train(_entries),
-        ),
-      ),
-    );
-    if (mounted) _load();
-  }
-
-  Future<void> _openEntry(Entry entry) async {
-    final store = _store;
-    if (store == null) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => EntryEditorScreen(
-          store: store,
-          date: entry.date,
           initial: entry,
           model: NaiveBayesMood.train(_entries),
         ),
@@ -242,11 +300,7 @@ class _EntryListScreenState extends State<EntryListScreen> {
         ),
       );
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal mengekspor: $e')),
-        );
-      }
+      _showError('Gagal mengekspor: $e');
     }
   }
 
@@ -276,202 +330,676 @@ class _EntryListScreenState extends State<EntryListScreen> {
     try {
       await store.delete(entry.date);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal menghapus: $e')),
+      _showError('Gagal menghapus: $e');
+      return;
+    }
+    if (mounted) _load();
+  }
+
+  Future<void> _toggleFavorite(Entry entry) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      await store.save(
+        Entry(
+          date: entry.date,
+          text: entry.text,
+          mood: entry.mood,
+          moodManual: entry.moodManual,
+          photo: entry.photo,
+          favorite: !entry.favorite,
+        ),
+      );
+    } catch (e) {
+      _showError('Gagal menyimpan favorit: $e');
+      return;
+    }
+    if (mounted) _load();
+  }
+
+  Future<void> _pickMood(String date, Entry entry) async {
+    final mood = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Pilih mood',
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final mood in moodValues)
+                    ChoiceChip(
+                      label: Text(_moodLabel(mood)),
+                      selected: entry.mood == mood,
+                      onSelected: (_) => Navigator.of(context).pop(mood),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mood == null || !mounted) return;
+    final store = _store;
+    if (store == null) return;
+    try {
+      await store.save(
+        Entry(
+          date: entry.date,
+          text: entry.text,
+          mood: mood,
+          moodManual: true,
+          photo: entry.photo,
+          favorite: entry.favorite,
+        ),
+      );
+    } catch (e) {
+      _showError('Gagal menyimpan mood: $e');
+      return;
+    }
+    if (mounted) _load();
+  }
+
+  Future<void> _managePhoto(String date, Entry? entry) async {
+    if (entry?.photo == null) {
+      await _pickPhoto(date, entry);
+      return;
+    }
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Ganti foto'),
+              onTap: () => Navigator.of(context).pop('replace'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Hapus foto'),
+              onTap: () => Navigator.of(context).pop('remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'replace') {
+      await _pickPhoto(date, entry);
+    } else if (action == 'remove' && entry != null) {
+      await _removePhoto(entry);
+    }
+  }
+
+  Future<void> _pickPhoto(String date, Entry? entry) async {
+    final store = _store;
+    if (store == null) return;
+    if (_isCorrupted(date)) {
+      _showError('File $date.json rusak dan tidak akan ditimpa.');
+      return;
+    }
+    try {
+      await store.setPendingPhotoDate(date);
+    } catch (e) {
+      _showError('Gagal membuka galeri: $e');
+      return;
+    }
+    XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 80,
+      );
+    } catch (e) {
+      await store.takePendingPhotoDate();
+      _showError('Gagal memilih foto: $e');
+      return;
+    }
+    if (picked == null) {
+      await store.takePendingPhotoDate();
+      return;
+    }
+    await _applyPhoto(date, entry, picked.path);
+    await store.takePendingPhotoDate();
+  }
+
+  Future<void> _applyPhoto(String date, Entry? entry, String sourcePath) async {
+    final store = _store;
+    if (store == null) return;
+    String newPhoto;
+    try {
+      newPhoto = await store.importPhoto(date, sourcePath);
+    } catch (e) {
+      _showError('Gagal menyimpan foto: $e');
+      return;
+    }
+    try {
+      await store.save(
+        Entry(
+          date: date,
+          text: entry?.text ?? '',
+          mood: entry?.mood ?? '',
+          moodManual: entry?.moodManual ?? false,
+          photo: newPhoto,
+          favorite: entry?.favorite ?? false,
+        ),
+      );
+    } catch (e) {
+      await store.deletePhoto(newPhoto);
+      _showError('Gagal menyimpan foto: $e');
+      return;
+    }
+    if (mounted) _load();
+  }
+
+  Future<void> _removePhoto(Entry entry) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      if (entry.text.trim().isEmpty) {
+        await store.delete(entry.date);
+      } else {
+        await store.save(
+          Entry(
+            date: entry.date,
+            text: entry.text,
+            mood: entry.mood,
+            moodManual: entry.moodManual,
+            photo: null,
+            favorite: entry.favorite,
+          ),
         );
       }
+    } catch (e) {
+      _showError('Gagal menghapus foto: $e');
+      return;
     }
     if (mounted) _load();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Diary'),
-        actions: [
-          TextButton.icon(
-            onPressed: _store == null ? null : _openRecap,
-            icon: const Icon(Icons.auto_stories_outlined),
-            label: const Text('Rekap'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.share_outlined),
-            tooltip: 'Bagikan export',
-            onPressed: _entries.isEmpty ? null : _export,
-          ),
-        ],
-      ),
-      body: _buildBody(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _store == null ? null : _openToday,
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('Tulis hari ini'),
-        tooltip: 'Buka catatan hari ini',
-      ),
-    );
-  }
-
-  Widget _buildBody() {
-    if (_loading) {
-      return const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Memuat catatan...'),
-          ],
-        ),
-      );
-    }
-    if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: _load, child: const Text('Coba lagi')),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_entries.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Belum ada catatan',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Ketuk "Tulis hari ini" untuk mulai menulis.',
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    return SafeArea(
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
-        itemCount: _entries.length,
-        itemBuilder: (context, index) {
-          final entry = _entries[index];
-          final moodLabel = _moodLabel(entry.mood);
-          final photoFile = _store?.photoFile(entry.photo);
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Card(
-              color: _moodColor(entry.mood),
-              elevation: 0,
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: InkWell(
-                onTap: () => _openEntry(entry),
+    final currentDate = _days.isEmpty
+        ? EntryStore.today()
+        : _days[_currentIndex.clamp(0, _days.length - 1)];
+    final background = _dayColor(_byDate[currentDate]?.mood ?? '');
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: background,
+        body: _loading
+            ? const Center(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (photoFile != null)
-                      _heroPhoto(
-                        context,
-                        tag: 'photo-${entry.date}-${entry.photo}',
-                        child: Image.file(
-                          photoFile,
-                          height: 160,
-                          fit: BoxFit.cover,
-                          cacheWidth: 800,
-                          errorBuilder: (context, error, stackTrace) =>
-                              const SizedBox.shrink(),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 4, 14),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Memuat catatan...'),
+                  ],
+                ),
+              )
+            : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        _formatDate(entry.date),
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600,
-                                          color: _accent,
-                                        ),
-                                      ),
-                                    ),
-                                    if (moodLabel.isNotEmpty)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 8),
-                                        child: Text(
-                                          moodLabel,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: _hint,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  entry.text.trim().isEmpty
-                                      ? '(kosong)'
-                                      : entry.text,
-                                  maxLines: 4,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    height: 1.4,
-                                    color: _ink,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.delete_outline),
-                            tooltip:
-                                'Hapus catatan ${_formatDate(entry.date)}',
-                            onPressed: () => _confirmDelete(entry),
+                          Text(_error!, textAlign: TextAlign.center),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _load,
+                            child: const Text('Coba lagi'),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
+                  )
+                : AnimatedContainer(
+                    key: const Key('day-background'),
+                    duration: _reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 350),
+                    decoration: BoxDecoration(color: background),
+                    child: SafeArea(
+                      child: Column(
+                        children: [
+                          _buildTopBar(),
+                          Expanded(
+                            child: PageView.builder(
+                              controller: _controller,
+                              itemCount: _days.length,
+                              onPageChanged: (index) =>
+                                  setState(() => _currentIndex = index),
+                              itemBuilder: (context, index) {
+                                final date = _days[index];
+                                final entry = _byDate[date];
+                                return _DayPage(
+                                  key: ValueKey(date),
+                                  date: date,
+                                  entry: entry,
+                                  store: _store,
+                                  isToday: date == EntryStore.today(),
+                                  corrupted: _isCorrupted(date),
+                                  onOpenChat: () => _openChat(date, entry),
+                                  onPhoto: () => _managePhoto(date, entry),
+                                  onFavorite: entry == null
+                                      ? null
+                                      : () => _toggleFavorite(entry),
+                                  onDelete: entry == null
+                                      ? null
+                                      : () => _confirmDelete(entry),
+                                  onMood: entry == null
+                                      ? null
+                                      : () => _pickMood(date, entry),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Row(
+        children: [
+          const Text(
+            'Diary',
+            style: TextStyle(
+              color: _dayInk,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.5,
+            ),
+          ),
+          const Spacer(),
+          TextButton.icon(
+            onPressed: _store == null ? null : _openRecap,
+            icon: const Icon(Icons.auto_stories_outlined, size: 18),
+            label: const Text('Rekap'),
+            style: TextButton.styleFrom(
+              backgroundColor: _dayInk,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: _dayInk.withAlpha(80),
+              disabledForegroundColor: Colors.white70,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              textStyle: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 14,
               ),
             ),
-          );
-        },
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Bagikan export',
+            onPressed: _entries.isEmpty ? null : _export,
+            icon: const Icon(Icons.share_outlined, size: 20),
+            style: IconButton.styleFrom(
+              backgroundColor: _dayInk,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: _dayInk.withAlpha(80),
+              disabledForegroundColor: Colors.white70,
+              padding: const EdgeInsets.all(10),
+              minimumSize: const Size(40, 40),
+              shape: const CircleBorder(),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class EntryEditorScreen extends StatefulWidget {
-  const EntryEditorScreen({
+class _DayPage extends StatelessWidget {
+  const _DayPage({
+    super.key,
+    required this.date,
+    required this.entry,
+    required this.store,
+    required this.isToday,
+    required this.corrupted,
+    required this.onOpenChat,
+    required this.onPhoto,
+    required this.onFavorite,
+    required this.onDelete,
+    required this.onMood,
+  });
+
+  final String date;
+  final Entry? entry;
+  final EntryStore? store;
+  final bool isToday;
+  final bool corrupted;
+  final VoidCallback onOpenChat;
+  final VoidCallback onPhoto;
+  final VoidCallback? onFavorite;
+  final VoidCallback? onDelete;
+  final VoidCallback? onMood;
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = this.entry;
+    final canEdit = (isToday || entry != null) && !corrupted;
+    final parts = date.split('-');
+    final dayNumber = int.parse(parts[2]).toString();
+    final month = _monthNames[int.parse(parts[1]) - 1];
+    final moodText =
+        entry != null && entry.mood.isNotEmpty ? ', ${entry.mood}' : '';
+    final size = MediaQuery.sizeOf(context);
+    final numberSize = math.min(size.width * 0.48, size.height * 0.28);
+
+    final lines = <String>[];
+    if (entry != null) {
+      for (final line in entry.text.split('\n')) {
+        if (line.trim().isNotEmpty) lines.add(line);
+      }
+    }
+    String? mainLine;
+    String? restText;
+    if (lines.isNotEmpty) {
+      var best = 0;
+      for (var i = 1; i < lines.length; i++) {
+        if (lines[i].length > lines[best].length) best = i;
+      }
+      mainLine = lines[best];
+      final rest = [...lines]..removeAt(best);
+      if (rest.isNotEmpty) restText = rest.join('. ');
+    }
+
+    final photoFile = entry?.photo == null ? null : store?.photoFile(entry!.photo);
+    final heroTag = entry == null ? '' : 'photo-${entry.date}-${entry.photo}';
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: _reduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 350),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 24 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              dayNumber,
+              style: TextStyle(
+                color: _dayInk,
+                fontSize: numberSize,
+                fontWeight: FontWeight.w800,
+                height: 0.85,
+                letterSpacing: -0.07 * numberSize,
+              ),
+            ),
+            const SizedBox(height: 4),
+            GestureDetector(
+              onTap: entry == null || corrupted ? null : onMood,
+              child: Text(
+                '$month$moodText',
+                style: const TextStyle(
+                  color: _dayInk,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (corrupted)
+                      const Text(
+                        'Catatan ini rusak dan tidak ditimpa.',
+                        style: TextStyle(
+                          color: _dayInk,
+                          fontSize: 19,
+                          fontWeight: FontWeight.w500,
+                          height: 1.4,
+                        ),
+                      )
+                    else if (mainLine == null)
+                      const Text(
+                        'Belum ada cerita.',
+                        style: TextStyle(
+                          color: _dayInk,
+                          fontSize: 34,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      )
+                    else
+                      Text(
+                        mainLine,
+                        style: const TextStyle(
+                          color: _dayInk,
+                          fontSize: 34,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      ),
+                    if (!corrupted && restText != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Text(
+                          restText,
+                          style: const TextStyle(
+                            color: _dayInk,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w500,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    if (!corrupted && photoFile != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: GestureDetector(
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => PhotoViewerScreen(
+                                photoFile: photoFile,
+                                tag: heroTag,
+                              ),
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: _heroPhoto(
+                              context,
+                              tag: heroTag,
+                              child: Image.file(
+                                photoFile,
+                                height: 180,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                                cacheWidth: 800,
+                                errorBuilder: (context, error, stack) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _CircleAction(
+                  tooltip: entry?.photo != null
+                      ? 'Ganti atau hapus foto'
+                      : 'Tambah foto',
+                  icon: Icons.photo_library_outlined,
+                  onPressed: canEdit ? onPhoto : null,
+                ),
+                const SizedBox(width: 8),
+                _CircleAction(
+                  tooltip: entry?.favorite == true
+                      ? 'Hapus dari favorit'
+                      : 'Tandai favorit',
+                  icon: entry?.favorite == true
+                      ? Icons.star
+                      : Icons.star_border,
+                  onPressed: corrupted ? null : onFavorite,
+                ),
+                const SizedBox(width: 8),
+                _CircleAction(
+                  tooltip: 'Hapus catatan',
+                  icon: Icons.delete_outline,
+                  onPressed: corrupted ? null : onDelete,
+                ),
+                const Spacer(),
+                FilledButton(
+                  onPressed: canEdit ? onOpenChat : null,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _dayInk,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: _dayInk.withAlpha(60),
+                    disabledForegroundColor: Colors.white70,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 14,
+                    ),
+                    textStyle: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16,
+                    ),
+                  ),
+                  child: const Text('Cerita'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CircleAction extends StatelessWidget {
+  const _CircleAction({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      style: IconButton.styleFrom(
+        backgroundColor: _dayInk,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: _dayInk.withAlpha(45),
+        disabledForegroundColor: Colors.white54,
+        padding: const EdgeInsets.all(10),
+        minimumSize: const Size(42, 42),
+        shape: const CircleBorder(),
+      ),
+    );
+  }
+}
+
+class PhotoViewerScreen extends StatelessWidget {
+  const PhotoViewerScreen({
+    super.key,
+    required this.photoFile,
+    required this.tag,
+  });
+
+  final File photoFile;
+  final String tag;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Center(
+              child: _heroPhoto(
+                context,
+                tag: tag,
+                child: Image.file(
+                  photoFile,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stack) => const Text(
+                    'Foto tidak ditemukan',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                tooltip: 'Tutup foto',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(Icons.close),
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatMessage {
+  _ChatMessage.mine(this.text) : mine = true;
+  _ChatMessage.bot(this.text) : mine = false;
+
+  final bool mine;
+  String text;
+}
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({
     super.key,
     required this.store,
     required this.date,
@@ -485,371 +1013,427 @@ class EntryEditorScreen extends StatefulWidget {
   final Entry? initial;
 
   @override
-  State<EntryEditorScreen> createState() => _EntryEditorScreenState();
+  State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _EntryEditorScreenState extends State<EntryEditorScreen> {
-  late final TextEditingController _controller;
+class _ChatScreenState extends State<ChatScreen> {
+  final TextEditingController _controller = TextEditingController();
+  final List<_ChatMessage> _messages = [];
+  final List<String> _recentReplies = [];
+  final List<Timer> _replyTimers = [];
   late String _mood;
   late bool _moodManual;
   String? _photo;
   late bool _favorite;
-  Timer? _timer;
-  bool _dirty = false;
-  bool _canPop = true;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.initial?.text ?? '');
-    _mood = widget.initial?.mood ?? '';
-    _moodManual = widget.initial?.moodManual == true && _mood.isNotEmpty;
-    _photo = widget.initial?.photo;
-    _favorite = widget.initial?.favorite ?? false;
+    final initial = widget.initial;
+    _mood = initial?.mood ?? '';
+    _moodManual = initial?.moodManual == true && _mood.isNotEmpty;
+    _photo = initial?.photo;
+    _favorite = initial?.favorite ?? false;
+    for (final line in (initial?.text ?? '').split('\n')) {
+      if (line.trim().isNotEmpty) _messages.add(_ChatMessage.mine(line));
+    }
+    if (_messages.isEmpty) {
+      _messages.add(_ChatMessage.bot('Hari ini gimana?'));
+    }
   }
 
   @override
   void dispose() {
-    _flush();
+    for (final timer in _replyTimers) {
+      timer.cancel();
+    }
     _controller.dispose();
     super.dispose();
   }
 
-  void _onChanged(String text) {
-    setState(() {
-      _dirty = true;
-      _canPop = false;
-      _mood = moodFor(
+  List<String> get _userLines => [
+        for (final message in _messages)
+          if (message.mine) message.text,
+      ];
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<bool> _persist(String text, String mood) async {
+    if (text.trim().isEmpty && _photo == null) {
+      await widget.store.delete(widget.date);
+      return true;
+    }
+    await widget.store.save(
+      Entry(
+        date: widget.date,
         text: text,
-        mood: _mood,
-        moodManual: _moodManual,
-        model: widget.model,
-      );
-    });
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 500), _flush);
+        mood: mood,
+        moodManual: _moodManual && mood.isNotEmpty,
+        photo: _photo,
+        favorite: _favorite,
+      ),
+    );
+    return false;
   }
 
-  void _selectMood(String mood) {
-    setState(() {
-      _mood = mood;
-      _moodManual = true;
-      _dirty = true;
-      _canPop = false;
-    });
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 500), _flush);
-  }
-
-  void _toggleFavorite() {
-    setState(() {
-      _favorite = !_favorite;
-      _dirty = true;
-      _canPop = false;
-    });
-    _timer?.cancel();
-    _timer = Timer(const Duration(milliseconds: 500), _flush);
-  }
-
-  Future<void> _pickPhoto() async {
-    await _flush();
-    if (!mounted) return;
+  Future<void> _send() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty) return;
+    final newText = [..._userLines, text].join('\n');
+    final nextMood = moodFor(
+      text: newText,
+      mood: _mood,
+      moodManual: _moodManual,
+      model: widget.model,
+    );
+    bool removed;
     try {
-      await widget.store.setPendingPhotoDate(widget.date);
+      removed = await _persist(newText, nextMood);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal membuka galeri: $e')),
-        );
-      }
-      return;
-    }
-    XFile? picked;
-    try {
-      picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        imageQuality: 80,
-      );
-    } catch (e) {
-      await widget.store.takePendingPhotoDate();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal memilih foto: $e')),
-        );
-      }
-      return;
-    }
-    if (picked == null) {
-      await widget.store.takePendingPhotoDate();
-      return;
-    }
-    await _applyPhoto(picked.path);
-    await widget.store.takePendingPhotoDate();
-  }
-
-  Future<void> _applyPhoto(String sourcePath) async {
-    String newPhoto;
-    try {
-      newPhoto = await widget.store.importPhoto(widget.date, sourcePath);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal menyimpan foto: $e')),
-        );
-      }
-      return;
-    }
-    if (!mounted) {
-      await widget.store.deletePhoto(newPhoto);
-      return;
-    }
-    final text = _controller.text;
-    try {
-      await widget.store.save(
-        Entry(
-          date: widget.date,
-          text: text,
-          mood: _mood,
-          moodManual: _moodManual && _mood.isNotEmpty,
-          photo: newPhoto,
-          favorite: _favorite,
-        ),
-      );
-    } catch (e) {
-      await widget.store.deletePhoto(newPhoto);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal menyimpan foto: $e')),
-        );
-      }
+      _showError('Gagal menyimpan: $e');
       return;
     }
     if (!mounted) return;
     setState(() {
-      _photo = newPhoto;
-      if (_controller.text == text) {
-        _dirty = false;
-        _canPop = true;
-      }
-    });
-  }
-
-  Future<void> _removePhoto() async {
-    if (_photo == null) return;
-    _timer?.cancel();
-    final text = _controller.text;
-    try {
-      if (widget.initial == null && text.trim().isEmpty) {
-        await widget.store.delete(widget.date);
+      _messages.add(_ChatMessage.mine(text));
+      if (removed) {
+        _mood = '';
+        _moodManual = false;
+        _favorite = false;
       } else {
-        await widget.store.save(
-          Entry(
-            date: widget.date,
-            text: text,
-            mood: _mood,
-            moodManual: _moodManual && _mood.isNotEmpty,
-            photo: null,
-            favorite: _favorite,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal menghapus foto: $e')),
-        );
-      }
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _photo = null;
-      if (_controller.text == text) {
-        _dirty = false;
-        _canPop = true;
+        _mood = nextMood;
       }
     });
+    _controller.clear();
+    _scheduleReply(text);
   }
 
-  Widget _buildPhotoControls() {
-    final photoFile = widget.store.photoFile(_photo);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_photo != null) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: photoFile == null
-                  ? Container(
-                      height: 120,
-                      color: _moodNeutral,
-                      alignment: Alignment.center,
-                      child: const Text('Foto tidak ditemukan'),
-                    )
-                  : _heroPhoto(
-                      context,
-                      tag: 'photo-${widget.date}-$_photo',
-                      enabled: widget.initial?.photo == _photo,
-                      child: Image.file(
-                        photoFile,
-                        height: 160,
-                        fit: BoxFit.cover,
-                        cacheWidth: 1280,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Container(
-                          height: 120,
-                          color: _moodNeutral,
-                          alignment: Alignment.center,
-                          child: const Text('Foto tidak ditemukan'),
-                        ),
-                      ),
-                    ),
+  void _scheduleReply(String text) {
+    final delay =
+        _reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 450);
+    late final Timer timer;
+    timer = Timer(delay, () {
+      _replyTimers.remove(timer);
+      if (!mounted) return;
+      final reply = replyFor(
+        text,
+        model: widget.model,
+        recent: _recentReplies,
+      );
+      _recentReplies.add(reply);
+      if (_recentReplies.length > 5) _recentReplies.removeAt(0);
+      setState(() => _messages.add(_ChatMessage.bot(reply)));
+    });
+    _replyTimers.add(timer);
+  }
+
+  Future<void> _showLineActions(int index) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit'),
+              onTap: () => Navigator.of(context).pop('edit'),
             ),
-            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Hapus'),
+              onTap: () => Navigator.of(context).pop('delete'),
+            ),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickPhoto,
-                icon: const Icon(Icons.photo_library_outlined),
-                label: Text(_photo == null ? 'Tambah foto' : 'Ganti foto'),
-              ),
-              if (_photo != null)
-                TextButton.icon(
-                  onPressed: _removePhoto,
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('Hapus foto'),
-                ),
-            ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'edit') {
+      await _editLine(index);
+    } else if (action == 'delete') {
+      await _deleteLine(index);
+    }
+  }
+
+  Future<void> _editLine(int index) async {
+    var value = _messages[index].text;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit pesan'),
+        content: TextFormField(
+          initialValue: value,
+          autofocus: true,
+          maxLines: null,
+          onChanged: (text) => value = text,
+          decoration: const InputDecoration(hintText: 'Tulis pesan...'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(value),
+            child: const Text('Simpan'),
           ),
         ],
       ),
     );
-  }
-
-  Future<void> _flush() async {
-    _timer?.cancel();
-    if (!_dirty) return;
-    final text = _controller.text;
-    if (widget.initial == null && text.trim().isEmpty && _photo == null) {
-      if (mounted) {
-        setState(() {
-          _dirty = false;
-          _canPop = true;
-        });
-      }
+    if (result == null || !mounted) return;
+    final trimmed = result.trim();
+    if (trimmed == _messages[index].text) return;
+    if (trimmed.isEmpty) {
+      await _deleteLine(index);
       return;
     }
+    final lines = _userLines;
+    var lineIndex = 0;
+    for (var i = 0; i < index; i++) {
+      if (_messages[i].mine) lineIndex++;
+    }
+    lines[lineIndex] = trimmed;
+    final newText = lines.join('\n');
+    final nextMood = moodFor(
+      text: newText,
+      mood: _mood,
+      moodManual: _moodManual,
+      model: widget.model,
+    );
+    bool removed;
     try {
-      await widget.store.save(
-        Entry(
-          date: widget.date,
-          text: text,
-          mood: _mood,
-          moodManual: _moodManual && _mood.isNotEmpty,
-          photo: _photo,
-          favorite: _favorite,
-        ),
-      );
-      if (mounted && _controller.text == text) {
-        setState(() {
-          _dirty = false;
-          _canPop = true;
-        });
-      }
+      removed = await _persist(newText, nextMood);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal menyimpan: $e'),
-            action: SnackBarAction(label: 'Coba lagi', onPressed: _flush),
-          ),
-        );
+      _showError('Gagal menyimpan: $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _messages[index].text = trimmed;
+      if (removed) {
+        _mood = '';
+        _moodManual = false;
+        _favorite = false;
+      } else {
+        _mood = nextMood;
+      }
+    });
+  }
+
+  Future<void> _deleteLine(int index) async {
+    final remainingLines = <String>[];
+    for (var i = 0; i < _messages.length; i++) {
+      if (i != index && _messages[i].mine) {
+        remainingLines.add(_messages[i].text);
       }
     }
+    final newText = remainingLines.join('\n');
+    final nextMood = moodFor(
+      text: newText,
+      mood: _mood,
+      moodManual: _moodManual,
+      model: widget.model,
+    );
+    bool removed;
+    try {
+      removed = await _persist(newText, nextMood);
+    } catch (e) {
+      _showError('Gagal menyimpan: $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _messages.removeAt(index);
+      if (removed) {
+        _mood = '';
+        _moodManual = false;
+        _favorite = false;
+      } else {
+        _mood = nextMood;
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return PopScope<bool>(
-      canPop: _canPop,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        await _flush();
-        if (mounted && _canPop) {
-          Navigator.of(context).pop();
-        }
-      },
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(_formatDate(widget.date)),
-          actions: [
-            IconButton(
-              icon: Icon(_favorite ? Icons.star : Icons.star_border),
-              tooltip: _favorite ? 'Hapus dari favorit' : 'Tandai favorit',
-              color: _favorite ? _accent : null,
-              onPressed: _toggleFavorite,
-            ),
-          ],
-        ),
+        backgroundColor: _chatBg,
         body: SafeArea(
-          child: Column(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+            child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final mood in moodValues)
-                        ChoiceChip(
-                          label: Text(_moodLabel(mood)),
-                          selected: _mood == mood,
-                          onSelected: (_) => _selectMood(mood),
-                        ),
-                    ],
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Obrolan hari ini',
+                      style: TextStyle(
+                        color: _chatText,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _dayAccent,
+                      foregroundColor: _dayInk,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    child: const Text('Selesai'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.only(top: 8, bottom: 8),
+                  itemCount: _messages.length,
+                  itemBuilder: (context, index) {
+                    final messageIndex = _messages.length - 1 - index;
+                    final message = _messages[messageIndex];
+                    return _ChatBubble(
+                      key: ObjectKey(message),
+                      message: message,
+                      onLongPress: message.mine
+                          ? () => _showLineActions(messageIndex)
+                          : null,
+                    );
+                  },
                 ),
               ),
-              _buildPhotoControls(),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: TextField(
-                    controller: _controller,
-                    onChanged: _onChanged,
-                    maxLines: null,
-                    expands: true,
-                    textAlignVertical: TextAlignVertical.top,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      height: 1.6,
-                      color: _ink,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Tulis hari ini...',
-                      border: InputBorder.none,
-                      hintStyle: TextStyle(color: _hint),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      style: const TextStyle(color: _chatText, fontSize: 17),
+                      decoration: InputDecoration(
+                        hintText: 'ketik aja..',
+                        hintStyle: const TextStyle(color: Color(0xFF9A968E)),
+                        filled: true,
+                        fillColor: _chatBubble,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(99),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _send,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _dayAccent,
+                      foregroundColor: _dayInk,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 14,
+                      ),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    child: const Text('Kirim'),
+                  ),
+                ],
               ),
             ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+class _ChatBubble extends StatelessWidget {
+  const _ChatBubble({
+    super.key,
+    required this.message,
+    this.onLongPress,
+  });
+
+  final _ChatMessage message;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final bubble = Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      constraints: BoxConstraints(
+        maxWidth: (MediaQuery.sizeOf(context).width - 40) * 0.82,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+      decoration: BoxDecoration(
+        color: message.mine ? _dayAccent : _chatBubble,
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(22),
+          topRight: const Radius.circular(22),
+          bottomLeft: Radius.circular(message.mine ? 22 : 5),
+          bottomRight: Radius.circular(message.mine ? 5 : 22),
+        ),
+      ),
+      child: Text(
+        message.text,
+        style: TextStyle(
+          color: message.mine ? _dayInk : _chatText,
+          fontSize: 17,
+          height: 1.3,
+        ),
+      ),
+    );
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: _reduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: Align(
+        alignment: message.mine ? Alignment.centerRight : Alignment.centerLeft,
+        child: GestureDetector(
+          onLongPress: onLongPress,
+          child: Semantics(
+            button: onLongPress != null,
+            hint: onLongPress == null
+                ? null
+                : 'Tekan lama untuk edit atau hapus',
+            child: bubble,
           ),
         ),
       ),
     );
   }
 }
-
 Future<void> _setSystemUiMode(SystemUiMode mode) async {
   try {
     await SystemChrome.setEnabledSystemUIMode(mode);
