@@ -9,6 +9,14 @@ void main() {
     expect(guessMood('Aku sedih'), 'sedih');
   });
 
+  test('guesses capek from shortened cape', () {
+    expect(guessMood('Auah cape banget hari ini'), 'capek');
+  });
+
+  test('guesses words with repeated letters', () {
+    expect(guessMood('capekkkkk banget'), 'capek');
+  });
+
   test('empty or blank text has no mood', () {
     expect(guessMood(''), '');
     expect(guessMood('   ... '), '');

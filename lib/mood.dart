@@ -37,13 +37,13 @@ const Map<String, List<String>> _moodKeywords = {
   ],
   'capek': [
     'capek',
+    'cape',
     'lelah',
     'letih',
     'lemas',
     'penat',
     'pusing',
     'stres',
-    'stress',
     'suntuk',
     'bosan',
     'jenuh',
@@ -69,6 +69,9 @@ const Map<String, List<String>> _moodKeywords = {
   ],
 };
 
+String _squashRepeats(String token) =>
+    token.replaceAllMapped(RegExp(r'(.)\1+'), (match) => match[1]!);
+
 String? _moodOf(String token) {
   for (final entry in _moodKeywords.entries) {
     if (entry.value.contains(token)) return entry.key;
@@ -81,8 +84,9 @@ String guessMood(String text) {
   final scores = <String, int>{};
   String? last;
   var skipNext = false;
-  for (final token in tokens) {
-    if (token.isEmpty) continue;
+  for (final rawToken in tokens) {
+    if (rawToken.isEmpty) continue;
+    final token = _squashRepeats(rawToken);
     if (skipNext) {
       skipNext = false;
       continue;
